@@ -9,16 +9,17 @@ import { MOOD_OPTIONS } from "@/types"
 import type { HealthLog } from "@/types"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
+import { format } from "date-fns"
 
 interface HealthLogFormProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  date: string
   existing: HealthLog | null
   onSaved: () => void
 }
 
-export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: HealthLogFormProps) {
+export function HealthLogForm({ open, onOpenChange, existing, onSaved }: HealthLogFormProps) {
+  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"))
   const [weight, setWeight] = useState("")
   const [height, setHeight] = useState("")
   const [bpSys, setBpSys] = useState("")
@@ -35,6 +36,7 @@ export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: H
   useEffect(() => {
     if (open) {
       if (existing) {
+        setDate(existing.date)
         setWeight(existing.weight?.toString() ?? "")
         setHeight(existing.height?.toString() ?? "")
         setBpSys(existing.bloodPressureSys?.toString() ?? "")
@@ -47,6 +49,7 @@ export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: H
         setMood(existing.mood ?? "")
         setNote(existing.note ?? "")
       } else {
+        setDate(format(new Date(), "yyyy-MM-dd"))
         setWeight("")
         setHeight("")
         setBpSys("")
@@ -68,9 +71,10 @@ export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: H
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!date) { toast.error("Vui lòng chọn ngày"); return }
     setSaving(true)
     try {
-      await healthRepo.upsert(date, {
+      const payload = {
         weight: weight ? parseFloat(weight) : null,
         height: height ? parseFloat(height) : null,
         bloodPressureSys: bpSys ? parseInt(bpSys) : null,
@@ -82,7 +86,12 @@ export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: H
         exerciseMinutes: exerciseMinutes ? parseInt(exerciseMinutes) : null,
         mood: mood || null,
         note: note || null,
-      })
+      }
+      if (existing) {
+        await healthRepo.update(existing.id, payload)
+      } else {
+        await healthRepo.create(date, payload)
+      }
       toast.success(existing ? "Đã cập nhật" : "Đã ghi nhận")
       onOpenChange(false)
       onSaved()
@@ -97,9 +106,19 @@ export function HealthLogForm({ open, onOpenChange, date, existing, onSaved }: H
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{existing ? "Cập nhật" : "Ghi nhận"} sức khỏe - {date}</DialogTitle>
+          <DialogTitle>{existing ? "Cập nhật" : "Ghi nhận"} sức khỏe</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs">Ngày</Label>
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              disabled={!!existing}
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Cân nặng (kg)</Label>

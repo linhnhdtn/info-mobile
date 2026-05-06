@@ -33,26 +33,11 @@ function rowToPhoto(r: Record<string, unknown>): HealthPhoto {
 }
 
 export const healthRepo = {
-  async getByDate(date: string): Promise<HealthLog | null> {
-    if (IS_NATIVE) {
-      const db = await getSqliteDb()
-      const res = await db.query(
-        "SELECT * FROM health_logs WHERE user_id = ? AND date = ?",
-        [DEFAULT_USER_ID, date]
-      )
-      if (!res.values || res.values.length === 0) return null
-      return rowToLog(res.values[0])
-    }
-    const rows = webDb.query('health_logs', (r) => r.user_id === DEFAULT_USER_ID && r.date === date)
-    if (rows.length === 0) return null
-    return rowToLog(rows[0])
-  },
-
   async getRange(startDate: string, endDate: string): Promise<HealthLog[]> {
     if (IS_NATIVE) {
       const db = await getSqliteDb()
       const res = await db.query(
-        "SELECT * FROM health_logs WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date ASC",
+        "SELECT * FROM health_logs WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, created_at DESC",
         [DEFAULT_USER_ID, startDate, endDate]
       )
       return (res.values || []).map(rowToLog)
@@ -62,14 +47,17 @@ export const healthRepo = {
       (r.date as string) >= startDate &&
       (r.date as string) <= endDate
     )
-    return rows.map(rowToLog).sort((a, b) => a.date.localeCompare(b.date))
+    return rows.map(rowToLog).sort((a, b) => {
+      const d = b.date.localeCompare(a.date)
+      return d !== 0 ? d : b.createdAt.localeCompare(a.createdAt)
+    })
   },
 
   async getLatestHeight(): Promise<number | null> {
     if (IS_NATIVE) {
       const db = await getSqliteDb()
       const res = await db.query(
-        "SELECT height FROM health_logs WHERE user_id = ? AND height IS NOT NULL ORDER BY date DESC LIMIT 1",
+        "SELECT height FROM health_logs WHERE user_id = ? AND height IS NOT NULL ORDER BY date DESC, created_at DESC LIMIT 1",
         [DEFAULT_USER_ID]
       )
       if (!res.values || res.values.length === 0) return null
@@ -81,52 +69,9 @@ export const healthRepo = {
     return sorted[0].height as number
   },
 
-  async upsert(date: string, data: Partial<Omit<HealthLog, 'id' | 'date' | 'createdAt' | 'updatedAt'>>): Promise<HealthLog> {
-    const now = new Date().toISOString()
-    const existing = await this.getByDate(date)
-
-    if (existing) {
-      if (IS_NATIVE) {
-        const db = await getSqliteDb()
-        const sets: string[] = []
-        const vals: unknown[] = []
-        if (data.weight !== undefined) { sets.push("weight = ?"); vals.push(data.weight) }
-        if (data.height !== undefined) { sets.push("height = ?"); vals.push(data.height) }
-        if (data.bloodPressureSys !== undefined) { sets.push("blood_pressure_sys = ?"); vals.push(data.bloodPressureSys) }
-        if (data.bloodPressureDia !== undefined) { sets.push("blood_pressure_dia = ?"); vals.push(data.bloodPressureDia) }
-        if (data.heartRate !== undefined) { sets.push("heart_rate = ?"); vals.push(data.heartRate) }
-        if (data.sleepHours !== undefined) { sets.push("sleep_hours = ?"); vals.push(data.sleepHours) }
-        if (data.waterMl !== undefined) { sets.push("water_ml = ?"); vals.push(data.waterMl) }
-        if (data.steps !== undefined) { sets.push("steps = ?"); vals.push(data.steps) }
-        if (data.exerciseMinutes !== undefined) { sets.push("exercise_minutes = ?"); vals.push(data.exerciseMinutes) }
-        if (data.mood !== undefined) { sets.push("mood = ?"); vals.push(data.mood) }
-        if (data.note !== undefined) { sets.push("note = ?"); vals.push(data.note) }
-        sets.push("updated_at = ?"); vals.push(now)
-        vals.push(existing.id); vals.push(DEFAULT_USER_ID)
-        await db.run(`UPDATE health_logs SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`, vals as string[])
-        const res = await db.query("SELECT * FROM health_logs WHERE id = ?", [existing.id])
-        return rowToLog(res.values![0])
-      } else {
-        const mapped: Record<string, unknown> = { updated_at: now, updatedAt: now }
-        if (data.weight !== undefined) mapped.weight = data.weight
-        if (data.height !== undefined) mapped.height = data.height
-        if (data.bloodPressureSys !== undefined) { mapped.blood_pressure_sys = data.bloodPressureSys; mapped.bloodPressureSys = data.bloodPressureSys }
-        if (data.bloodPressureDia !== undefined) { mapped.blood_pressure_dia = data.bloodPressureDia; mapped.bloodPressureDia = data.bloodPressureDia }
-        if (data.heartRate !== undefined) { mapped.heart_rate = data.heartRate; mapped.heartRate = data.heartRate }
-        if (data.sleepHours !== undefined) { mapped.sleep_hours = data.sleepHours; mapped.sleepHours = data.sleepHours }
-        if (data.waterMl !== undefined) { mapped.water_ml = data.waterMl; mapped.waterMl = data.waterMl }
-        if (data.steps !== undefined) mapped.steps = data.steps
-        if (data.exerciseMinutes !== undefined) { mapped.exercise_minutes = data.exerciseMinutes; mapped.exerciseMinutes = data.exerciseMinutes }
-        if (data.mood !== undefined) mapped.mood = data.mood
-        if (data.note !== undefined) mapped.note = data.note
-        webDb.update('health_logs', existing.id, mapped)
-        const rows = webDb.query('health_logs', (r) => r.id === existing.id)
-        return rowToLog(rows[0])
-      }
-    }
-
-    // Create new
+  async create(date: string, data: Partial<Omit<HealthLog, 'id' | 'date' | 'createdAt' | 'updatedAt'>>): Promise<HealthLog> {
     const id = generateId()
+    const now = new Date().toISOString()
     if (IS_NATIVE) {
       const db = await getSqliteDb()
       await db.run(
@@ -152,6 +97,47 @@ export const healthRepo = {
       }
       webDb.insert('health_logs', row)
       return rowToLog(row)
+    }
+  },
+
+  async update(id: string, data: Partial<Omit<HealthLog, 'id' | 'date' | 'createdAt' | 'updatedAt'>>): Promise<HealthLog> {
+    const now = new Date().toISOString()
+    if (IS_NATIVE) {
+      const db = await getSqliteDb()
+      const sets: string[] = []
+      const vals: unknown[] = []
+      if (data.weight !== undefined) { sets.push("weight = ?"); vals.push(data.weight) }
+      if (data.height !== undefined) { sets.push("height = ?"); vals.push(data.height) }
+      if (data.bloodPressureSys !== undefined) { sets.push("blood_pressure_sys = ?"); vals.push(data.bloodPressureSys) }
+      if (data.bloodPressureDia !== undefined) { sets.push("blood_pressure_dia = ?"); vals.push(data.bloodPressureDia) }
+      if (data.heartRate !== undefined) { sets.push("heart_rate = ?"); vals.push(data.heartRate) }
+      if (data.sleepHours !== undefined) { sets.push("sleep_hours = ?"); vals.push(data.sleepHours) }
+      if (data.waterMl !== undefined) { sets.push("water_ml = ?"); vals.push(data.waterMl) }
+      if (data.steps !== undefined) { sets.push("steps = ?"); vals.push(data.steps) }
+      if (data.exerciseMinutes !== undefined) { sets.push("exercise_minutes = ?"); vals.push(data.exerciseMinutes) }
+      if (data.mood !== undefined) { sets.push("mood = ?"); vals.push(data.mood) }
+      if (data.note !== undefined) { sets.push("note = ?"); vals.push(data.note) }
+      sets.push("updated_at = ?"); vals.push(now)
+      vals.push(id); vals.push(DEFAULT_USER_ID)
+      await db.run(`UPDATE health_logs SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`, vals as string[])
+      const res = await db.query("SELECT * FROM health_logs WHERE id = ?", [id])
+      return rowToLog(res.values![0])
+    } else {
+      const mapped: Record<string, unknown> = { updated_at: now, updatedAt: now }
+      if (data.weight !== undefined) mapped.weight = data.weight
+      if (data.height !== undefined) mapped.height = data.height
+      if (data.bloodPressureSys !== undefined) { mapped.blood_pressure_sys = data.bloodPressureSys; mapped.bloodPressureSys = data.bloodPressureSys }
+      if (data.bloodPressureDia !== undefined) { mapped.blood_pressure_dia = data.bloodPressureDia; mapped.bloodPressureDia = data.bloodPressureDia }
+      if (data.heartRate !== undefined) { mapped.heart_rate = data.heartRate; mapped.heartRate = data.heartRate }
+      if (data.sleepHours !== undefined) { mapped.sleep_hours = data.sleepHours; mapped.sleepHours = data.sleepHours }
+      if (data.waterMl !== undefined) { mapped.water_ml = data.waterMl; mapped.waterMl = data.waterMl }
+      if (data.steps !== undefined) mapped.steps = data.steps
+      if (data.exerciseMinutes !== undefined) { mapped.exercise_minutes = data.exerciseMinutes; mapped.exerciseMinutes = data.exerciseMinutes }
+      if (data.mood !== undefined) mapped.mood = data.mood
+      if (data.note !== undefined) mapped.note = data.note
+      webDb.update('health_logs', id, mapped)
+      const rows = webDb.query('health_logs', (r) => r.id === id)
+      return rowToLog(rows[0])
     }
   },
 

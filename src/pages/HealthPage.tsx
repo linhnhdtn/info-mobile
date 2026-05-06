@@ -18,7 +18,6 @@ export default function HealthPage() {
   const [loading, setLoading] = useState(true)
   const [formOpen, setFormOpen] = useState(false)
   const [editingLog, setEditingLog] = useState<HealthLog | null>(null)
-  const [formDate, setFormDate] = useState(format(new Date(), "yyyy-MM-dd"))
 
   // Photo gallery state
   const [galleryOpen, setGalleryOpen] = useState(false)
@@ -27,7 +26,9 @@ export default function HealthPage() {
   const [photoCounts, setPhotoCounts] = useState<Record<string, number>>({})
 
   const today = format(new Date(), "yyyy-MM-dd")
-  const todayLog = logs.find((l) => l.date === today) || null
+  // Get the most recent log for today (could be multiple)
+  const todayLogs = logs.filter((l) => l.date === today)
+  const todayLog = todayLogs.length > 0 ? todayLogs[0] : null
 
   const loadData = useCallback(async () => {
     try {
@@ -55,13 +56,11 @@ export default function HealthPage() {
 
   function handleAdd() {
     setEditingLog(null)
-    setFormDate(today)
     setFormOpen(true)
   }
 
   function handleEdit(log: HealthLog) {
     setEditingLog(log)
-    setFormDate(log.date)
     setFormOpen(true)
   }
 
@@ -89,7 +88,8 @@ export default function HealthPage() {
     setPhotoCounts((prev) => ({ ...prev, [galleryLog.id]: photos.length }))
   }
 
-  const reversedLogs = [...logs].reverse()
+  // For chart: use logs sorted ascending by date
+  const chartLogs = [...logs].reverse()
 
   if (loading) {
     return (
@@ -115,11 +115,11 @@ export default function HealthPage() {
         </Button>
       </div>
 
-      <HealthSummaryCard todayLog={todayLog} recentLogs={logs} />
+      <HealthSummaryCard todayLog={todayLog} recentLogs={chartLogs} />
 
-      <HealthChart logs={logs} />
+      <HealthChart logs={chartLogs} />
 
-      {reversedLogs.length === 0 ? (
+      {logs.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <HeartPulse className="h-12 w-12 mx-auto mb-3 opacity-30" />
           <p>Chưa có dữ liệu sức khỏe.</p>
@@ -128,7 +128,7 @@ export default function HealthPage() {
       ) : (
         <div className="space-y-3">
           <h3 className="text-sm font-medium text-muted-foreground">Lịch sử</h3>
-          {reversedLogs.map((log) => (
+          {logs.map((log) => (
             <HealthDayCard
               key={log.id}
               log={log}
@@ -144,7 +144,6 @@ export default function HealthPage() {
       <HealthLogForm
         open={formOpen}
         onOpenChange={setFormOpen}
-        date={formDate}
         existing={editingLog}
         onSaved={loadData}
       />
